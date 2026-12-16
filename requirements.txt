@@ -5,3 +5,6 @@ scipy
 scikit-learn
 mne
 torch
+streamlit
+plotly
+joblib
