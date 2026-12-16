@@ -1,7 +1,14 @@
 import streamlit as st
 import numpy as np
 import plotly.graph_objects as go
-from src.prediction import predict_transformer
+import pandas as pd
+from src.evaluation import evaluate_model
+from src.prediction import (
+    predict,
+    is_model_available,
+    get_available_models,
+    compare_models
+)
 
 from src.data_loader import (
     CLASSES,
@@ -78,7 +85,7 @@ if page == "Accueil":
 
     col1, col2, col3 = st.columns(3)
 
-    col1.metric("Modèles", "3")
+    col1.metric("Modèles", "4")
     col2.metric("Classes", "5")
     col3.metric("Signaux Bonn", "500")
 
@@ -228,101 +235,474 @@ elif page == "Analyse EEG":
 
         model = st.selectbox(
             "Sélectionner un modèle",
-            ["Transformer", "LSTM", "LDA"]
+            ["Transformer", "LSTM", "CNN", "LDA"]
         )
 
-        if st.button("Lancer l'analyse", type="primary"):
+        available = is_model_available(model)
 
-            if model == "Transformer":
+        if not available:
+            st.info(
+                f"Le modèle {model} n'est pas encore disponible."
+            )
 
-                try:
+        if st.button(
+            "Lancer l'analyse",
+            type="primary",
+            disabled=not available
+        ):
+            try:
+                with st.spinner("Analyse du signal EEG..."):
 
-                    with st.spinner("Analyse du signal EEG..."):
-
-                        result = predict_transformer(
-                            signal,
-                            sampling_rate=sampling_rate,
-                            is_bonn=(label is not None)
-                        )
-
-                    st.subheader("Résultats de la classification")
-
-                    col1, col2, col3 = st.columns(3)
-
-                    col1.metric(
-                        "Classe prédite",
-                        result["predicted_class"]
+                    result = predict(
+                        signal,
+                        model_name=model,
+                        sampling_rate=sampling_rate,
+                        is_bonn=(label is not None)
                     )
 
-                    col2.metric(
-                        "Score de confiance",
-                        f"{result['confidence']:.2%}"
-                    )
+                st.subheader("Résultats de la classification")
 
-                    col3.metric(
-                        "Fenêtres analysées",
-                        result["n_windows"]
-                    )
+                col1, col2, col3 = st.columns(3)
 
-                    if label is not None:
-
-                        if result["predicted_class"] == label:
-                            st.success(
-                                "La prédiction correspond à la classe réelle."
-                            )
-                        else:
-                            st.warning(
-                                f"Classe réelle : {label}"
-                            )
-
-                    # Class probability chart
-                    fig = go.Figure()
-
-                    fig.add_trace(
-                        go.Bar(
-                            x=list(result["probabilities"].keys()),
-                            y=list(result["probabilities"].values()),
-                            marker_color="#2563EB"
-                        )
-                    )
-
-                    fig.update_layout(
-                        title="Probabilités par classe",
-                        xaxis_title="Classe",
-                        yaxis_title="Probabilité",
-                        yaxis=dict(
-                            tickformat=".0%",
-                            range=[0, 1]
-                        ),
-                        height=350
-                    )
-
-                    st.plotly_chart(
-                        fig,
-                        use_container_width=True
-                    )
-
-                    st.caption(
-                        "Résultat expérimental. "
-                        "Ne constitue pas un diagnostic médical."
-                    )
-
-                except Exception as error:
-
-                    st.error(f"Erreur : {error}")
-
-            else:
-
-                st.info(
-                    f"Le modèle {model} sera intégré prochainement."
+                col1.metric(
+                    "Classe prédite",
+                    result["predicted_class"]
                 )
+
+                col2.metric(
+                    "Probabilité estimée",
+                    f"{result['confidence']:.2%}"
+                )
+
+                col3.metric(
+                    "Fenêtres analysées",
+                    result["n_windows"]
+                )
+
+                if label is not None:
+
+                    if result["predicted_class"] == label:
+                        st.success(
+                            "La prédiction correspond à la classe réelle."
+                        )
+                    else:
+                        st.warning(f"Classe réelle : {label}")
+
+                fig = go.Figure()
+
+                fig.add_trace(
+                    go.Bar(
+                        x=list(result["probabilities"].keys()),
+                        y=list(result["probabilities"].values()),
+                        marker_color="#2563EB"
+                    )
+                )
+
+                fig.update_layout(
+                    title="Probabilités par classe",
+                    xaxis_title="Classe",
+                    yaxis_title="Probabilité",
+                    yaxis=dict(
+                        tickformat=".0%",
+                        range=[0, 1]
+                    ),
+                    height=350
+                )
+
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True
+                )
+
+                # Export classification results
+                export_data = {
+                    "Fichier": filename,
+                    "Modèle": model,
+                    "Classe réelle": label,
+                    "Classe prédite": result["predicted_class"],
+                    "Probabilité estimée": result["confidence"],
+                    "Fenêtres analysées": result["n_windows"],
+                    "Fréquence (Hz)": sampling_rate
+                }
+
+                for class_name, probability in result["probabilities"].items():
+                    export_data[f"Probabilité {class_name}"] = probability
+
+                df_export = pd.DataFrame([export_data])
+
+                st.download_button(
+                    label="Télécharger les résultats (CSV)",
+                    data=df_export.to_csv(index=False, sep=";").encode("utf-8-sig"),
+                    file_name=f"analyse_{model}_{filename}.csv",
+                    mime="text/csv"
+                )
+
+                st.caption(
+                    "Résultat expérimental. "
+                    "Ne constitue pas un diagnostic médical."
+                )
+
+            except Exception as error:
+                st.error(f"Erreur : {error}")
+
+
 
 # Model comparison page
 elif page == "Comparaison des modèles":
 
     st.title("Comparaison des modèles")
 
-    st.info("Cette fonctionnalité sera disponible prochainement.")
+    st.write(
+        "Comparez les prédictions des différents modèles "
+        "sur un même signal EEG."
+    )
+
+    available_models = get_available_models()
+
+    st.subheader("Disponibilité des modèles")
+
+    columns = st.columns(4)
+
+    for col, model_name in zip(
+        columns,
+        ["Transformer", "LSTM", "CNN", "LDA"]
+    ):
+        with col:
+            if model_name in available_models:
+                st.success(f"{model_name} : Disponible")
+            else:
+                st.info(f"{model_name} : Indisponible")
+
+    st.divider()
+
+    # Data source selection
+    source = st.radio(
+        "Source des données",
+        [
+            "Base de données Bonn EEG",
+            "Importer de nouvelles données"
+        ]
+    )
+
+    signal = None
+    filename = None
+    label = None
+    sampling_rate = SAMPLING_RATE
+
+    if source == "Base de données Bonn EEG":
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            label = st.selectbox(
+                "Sélectionner une classe",
+                list(CLASSES.keys())
+            )
+
+        available_files = get_available_files(label)
+
+        if available_files:
+
+            with col2:
+                selected_file = st.selectbox(
+                    "Sélectionner un signal",
+                    available_files,
+                    format_func=lambda file: file.name
+                )
+
+            signal = load_signal(selected_file)
+            filename = selected_file.name
+
+        else:
+            st.warning("Aucun fichier disponible.")
+
+    else:
+
+        uploaded_file = st.file_uploader(
+            "Importer un signal EEG",
+            type=["txt"]
+        )
+
+        sampling_rate = st.number_input(
+            "Fréquence d'échantillonnage (Hz)",
+            min_value=1.0,
+            value=173.61
+        )
+
+        if uploaded_file is not None:
+
+            try:
+                uploaded_file.seek(0)
+                data = load_uploaded_file(uploaded_file)
+
+                signal = data["signal"]
+                filename = data["filename"]
+
+            except ValueError:
+                st.error("Format de signal EEG invalide.")
+
+    if signal is not None:
+
+        st.subheader("Signal EEG sélectionné")
+
+        st.write(f"Fichier : {filename}")
+
+        if label is not None:
+            st.write(f"Classe réelle : {label}")
+
+        st.plotly_chart(
+            plot_signal(signal, sampling_rate),
+            use_container_width=True
+        )
+
+        st.divider()
+
+        if st.button(
+            "Comparer les modèles",
+            type="primary",
+            disabled=not available_models
+        ):
+
+            with st.spinner("Comparaison des modèles..."):
+
+                results, errors = compare_models(
+                    signal,
+                    sampling_rate=sampling_rate,
+                    is_bonn=(label is not None)
+                )
+
+            for model_name, error in errors.items():
+                st.error(f"{model_name} : {error}")
+
+            if results:
+
+                st.subheader("Résultats de la comparaison")
+
+                # Comparison table
+                comparison = []
+
+                for model_name, result in results.items():
+
+                    row = {
+                        "Modèle": model_name,
+                        "Classe prédite": result["predicted_class"],
+                        "Probabilité estimée": (
+                            f"{result['confidence']:.2%}"
+                        ),
+                        "Fenêtres analysées": result["n_windows"]
+                    }
+
+                    if label is not None:
+                        row["Prédiction correcte"] = (
+                            "Oui"
+                            if result["predicted_class"] == label
+                            else "Non"
+                        )
+
+                    comparison.append(row)
+
+                st.dataframe(
+                    comparison,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                df_comparison = pd.DataFrame(comparison)
+
+                st.download_button(
+                    label="Télécharger la comparaison (CSV)",
+                    data=df_comparison.to_csv(index=False, sep=";").encode("utf-8-sig"),
+                    file_name=f"comparaison_{filename}.csv",
+                    mime="text/csv"
+                )
+
+                # Probability comparison chart
+                fig = go.Figure()
+
+                for model_name, result in results.items():
+
+                    fig.add_trace(
+                        go.Bar(
+                            name=model_name,
+                            x=list(result["probabilities"].keys()),
+                            y=list(result["probabilities"].values())
+                        )
+                    )
+
+                fig.update_layout(
+                    title="Comparaison des probabilités par classe",
+                    xaxis_title="Classe",
+                    yaxis_title="Probabilité",
+                    barmode="group",
+                    yaxis=dict(
+                        tickformat=".0%",
+                        range=[0, 1]
+                    ),
+                    height=450
+                )
+
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True
+                )
+
+                st.caption(
+                    "Résultats expérimentaux. "
+                    "Ne constituent pas un diagnostic médical."
+                )
+
+    st.divider()
+
+    st.header("Évaluation globale des modèles")
+
+    st.write(
+        "Évaluez les performances des modèles "
+        "sur leurs ensembles de test."
+    )
+
+    st.caption(
+        "Une comparaison directe nécessite "
+        "un ensemble de test identique pour tous les modèles."
+    )
+
+    if st.button(
+        "Évaluer les modèles",
+        type="primary",
+        disabled=not available_models
+    ):
+
+        evaluations = []
+
+        progress = st.progress(0)
+
+        for index, model_name in enumerate(available_models):
+
+            try:
+
+                with st.spinner(
+                    f"Évaluation du modèle {model_name}..."
+                ):
+
+                    result = evaluate_model(model_name)
+
+                    evaluations.append(result)
+
+            except Exception as error:
+
+                st.error(f"{model_name} : {error}")
+
+            progress.progress(
+                (index + 1) / len(available_models)
+            )
+
+        if evaluations:
+
+            st.subheader("Performances globales")
+
+            # Metrics table
+            metrics_table = []
+
+            for result in evaluations:
+
+                metrics_table.append({
+                    "Modèle": result["model"],
+                    "Exactitude": f"{result['accuracy']:.2%}",
+                    "Précision": f"{result['precision']:.2%}",
+                    "Rappel": f"{result['recall']:.2%}",
+                    "F1-score": f"{result['f1']:.2%}",
+                    "Signaux de test": result["n_signals"]
+                })
+
+            st.dataframe(
+                metrics_table,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            df_metrics = pd.DataFrame(metrics_table)
+
+            st.download_button(
+                label="Télécharger les performances (CSV)",
+                data=df_metrics.to_csv(index=False, sep=";").encode("utf-8-sig"),
+                file_name="performances_modeles.csv",
+                mime="text/csv"
+            )
+
+            # Metrics comparison chart
+            fig = go.Figure()
+
+            for result in evaluations:
+
+                fig.add_trace(
+                    go.Bar(
+                        name=result["model"],
+                        x=[
+                            "Exactitude",
+                            "Précision",
+                            "Rappel",
+                            "F1-score"
+                        ],
+                        y=[
+                            result["accuracy"],
+                            result["precision"],
+                            result["recall"],
+                            result["f1"]
+                        ]
+                    )
+                )
+
+            fig.update_layout(
+                title="Comparaison des performances",
+                barmode="group",
+                yaxis=dict(
+                    tickformat=".0%",
+                    range=[0, 1]
+                ),
+                height=450
+            )
+
+            st.plotly_chart(
+                fig,
+                use_container_width=True
+            )
+
+            # Confusion matrices
+            st.subheader("Matrices de confusion")
+
+            for result in evaluations:
+
+                st.markdown(f"**{result['model']}**")
+
+                fig = go.Figure(
+                    data=go.Heatmap(
+                        z=result["confusion_matrix"],
+                        x=result["classes"],
+                        y=result["classes"],
+                        colorscale="Blues",
+                        text=result["confusion_matrix"],
+                        texttemplate="%{text}"
+                    )
+                )
+
+                fig.update_layout(
+                    xaxis_title="Classe prédite",
+                    yaxis_title="Classe réelle",
+                    height=400
+                )
+
+                fig.update_yaxes(
+                    autorange="reversed"
+                )
+
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True
+                )
+
+            st.caption(
+                "La précision, le rappel et le F1-score "
+                "sont calculés avec une moyenne macro."
+            )
 
 # About page
 elif page == "À propos":

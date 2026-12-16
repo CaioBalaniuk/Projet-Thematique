@@ -1,25 +1,66 @@
 from pathlib import Path
+
 import torch
 import numpy as np
 
-from src.preprocessing import preprocess_signal
 from src.models import TransformerEEG
+from src.preprocessing import preprocess_signal
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = BASE_DIR / "models"
 
 
-def load_transformer():
-    """Load the trained Transformer on CPU."""
+# Model registry
+MODEL_FILES = {
+    "Transformer": "transformer.pth",
+    "LSTM": "lstm.pth",
+    "CNN": "cnn.pth",
+    "LDA": "lda.joblib"
+}
+
+
+MODEL_CLASSES = {
+    "Transformer": TransformerEEG
+}
+
+
+def is_model_available(model_name):
+    if model_name not in MODEL_FILES:
+        return False
+
+    return (
+        model_name in MODEL_CLASSES
+        and (MODELS_DIR / MODEL_FILES[model_name]).is_file()
+    )
+
+
+def load_model(model_name):
+
+    if model_name not in MODEL_FILES:
+        raise ValueError(f"Unknown model: {model_name}")
+
+    model_path = MODELS_DIR / MODEL_FILES[model_name]
+
+    if not model_path.is_file():
+        raise FileNotFoundError(
+            f"Model file not found: {model_path.name}"
+        )
+
+    if model_name not in MODEL_CLASSES:
+        raise NotImplementedError(
+            f"Model not integrated: {model_name}"
+        )
 
     checkpoint = torch.load(
-        MODELS_DIR / "transformer.pth",
+        model_path,
         map_location="cpu",
         weights_only=True
     )
 
-    model = TransformerEEG(
+    model_class = MODEL_CLASSES[model_name]
+
+    model = model_class(
         **checkpoint["model_config"]
     )
 
@@ -32,19 +73,42 @@ def load_transformer():
     return model, checkpoint
 
 
-def predict_transformer(
+def predict(
     signal,
+    model_name="Transformer",
     sampling_rate=173.61,
     is_bonn=False
 ):
-    """Classify an EEG signal using the trained Transformer."""
 
-    model, checkpoint = load_transformer()
+    model, checkpoint = load_model(model_name)
 
     params = checkpoint["preprocessing"]
     classes = checkpoint["classes"]
 
-    # Preprocess the EEG signal
+    # Validate preprocessing compatibility
+    expected = {
+        "window_size": 512,
+        "stride": 512,
+        "normalization": "global"
+    }
+
+    for key, value in expected.items():
+        if params[key] != value:
+            raise ValueError(
+                f"Incompatible preprocessing: {key}"
+            )
+
+    if not np.isclose(
+        sampling_rate,
+        params["sampling_rate"],
+        rtol=0,
+        atol=1e-6
+    ):
+        raise ValueError(
+            "Incompatible sampling frequency."
+        )
+
+    # Prepare EEG windows
     windows = preprocess_signal(
         signal,
         mean=params["mean"],
@@ -53,7 +117,6 @@ def predict_transformer(
         is_bonn=is_bonn
     )
 
-    # Convert NumPy array to PyTorch tensor
     inputs = torch.from_numpy(windows).float()
 
     # Model inference
@@ -66,12 +129,13 @@ def predict_transformer(
             dim=1
         ).cpu().numpy()
 
-    # Aggregate window predictions
+    # Signal-level aggregation
     probabilities = window_probabilities.mean(axis=0)
 
     predicted_index = int(np.argmax(probabilities))
 
     return {
+        "model": model_name,
         "predicted_class": classes[predicted_index],
         "confidence": float(probabilities[predicted_index]),
         "probabilities": {
@@ -84,3 +148,52 @@ def predict_transformer(
         "window_probabilities": window_probabilities,
         "n_windows": len(windows)
     }
+
+
+# Backward compatibility
+def load_transformer():
+    return load_model("Transformer")
+
+
+def predict_transformer(
+    signal,
+    sampling_rate=173.61,
+    is_bonn=False
+):
+    return predict(
+        signal,
+        model_name="Transformer",
+        sampling_rate=sampling_rate,
+        is_bonn=is_bonn
+    )
+
+
+def get_available_models():
+    return [
+        name for name in MODEL_FILES
+        if is_model_available(name)
+    ]
+
+
+def compare_models(
+    signal,
+    sampling_rate=173.61,
+    is_bonn=False
+):
+    results = {}
+    errors = {}
+
+    for model_name in get_available_models():
+
+        try:
+            results[model_name] = predict(
+                signal,
+                model_name=model_name,
+                sampling_rate=sampling_rate,
+                is_bonn=is_bonn
+            )
+
+        except Exception as error:
+            errors[model_name] = str(error)
+
+    return results, errors
