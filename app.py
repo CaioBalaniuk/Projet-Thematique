@@ -1,6 +1,7 @@
 import streamlit as st
 import numpy as np
 import plotly.graph_objects as go
+from src.prediction import predict_transformer
 
 from src.data_loader import (
     CLASSES,
@@ -9,6 +10,8 @@ from src.data_loader import (
     load_signal,
     load_uploaded_file
 )
+
+from src.preprocessing import prepare_signal
 
 # Page configuration
 st.set_page_config(
@@ -191,6 +194,34 @@ elif page == "Analyse EEG":
             use_container_width=True
         )
 
+                # Preprocessing visualization
+        if st.checkbox("Afficher le signal filtré"):
+
+            try:
+                filtered_signal, windows = prepare_signal(
+                    signal,
+                    sampling_rate,
+                    is_bonn=(label is not None)
+                )
+
+                st.plotly_chart(
+                    plot_signal(
+                        filtered_signal,
+                        sampling_rate,
+                        title="Signal EEG filtré — 40 Hz"
+                    ),
+                    use_container_width=True
+                )
+
+                col1, col2, col3 = st.columns(3)
+
+                col1.metric("Fenêtres", len(windows))
+                col2.metric("Taille des fenêtres", 512)
+                col3.metric("Fréquence de coupure", "40 Hz")
+
+            except ValueError as error:
+                st.error(str(error))
+
         st.divider()
 
         st.subheader("Classification du signal")
@@ -200,10 +231,92 @@ elif page == "Analyse EEG":
             ["Transformer", "LSTM", "LDA"]
         )
 
-        if st.button("Lancer l'analyse"):
-            st.info(
-                "Module de prédiction en cours de développement."
-            )
+        if st.button("Lancer l'analyse", type="primary"):
+
+            if model == "Transformer":
+
+                try:
+
+                    with st.spinner("Analyse du signal EEG..."):
+
+                        result = predict_transformer(
+                            signal,
+                            sampling_rate=sampling_rate,
+                            is_bonn=(label is not None)
+                        )
+
+                    st.subheader("Résultats de la classification")
+
+                    col1, col2, col3 = st.columns(3)
+
+                    col1.metric(
+                        "Classe prédite",
+                        result["predicted_class"]
+                    )
+
+                    col2.metric(
+                        "Score de confiance",
+                        f"{result['confidence']:.2%}"
+                    )
+
+                    col3.metric(
+                        "Fenêtres analysées",
+                        result["n_windows"]
+                    )
+
+                    if label is not None:
+
+                        if result["predicted_class"] == label:
+                            st.success(
+                                "La prédiction correspond à la classe réelle."
+                            )
+                        else:
+                            st.warning(
+                                f"Classe réelle : {label}"
+                            )
+
+                    # Class probability chart
+                    fig = go.Figure()
+
+                    fig.add_trace(
+                        go.Bar(
+                            x=list(result["probabilities"].keys()),
+                            y=list(result["probabilities"].values()),
+                            marker_color="#2563EB"
+                        )
+                    )
+
+                    fig.update_layout(
+                        title="Probabilités par classe",
+                        xaxis_title="Classe",
+                        yaxis_title="Probabilité",
+                        yaxis=dict(
+                            tickformat=".0%",
+                            range=[0, 1]
+                        ),
+                        height=350
+                    )
+
+                    st.plotly_chart(
+                        fig,
+                        use_container_width=True
+                    )
+
+                    st.caption(
+                        "Résultat expérimental. "
+                        "Ne constitue pas un diagnostic médical."
+                    )
+
+                except Exception as error:
+
+                    st.error(f"Erreur : {error}")
+
+            else:
+
+                st.info(
+                    f"Le modèle {model} sera intégré prochainement."
+                )
+
 # Model comparison page
 elif page == "Comparaison des modèles":
 
