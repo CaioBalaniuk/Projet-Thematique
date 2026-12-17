@@ -70,10 +70,11 @@ A virtual environment is recommended to avoid dependency conflicts. On some syst
 
 ### 2.4. Install dependencies
 
-Regardless of the selected environment, install the required libraries:
+Regardless of the selected environment, install all required
+Python libraries using the provided `requirements.txt` file:
 
 ```bash
-python -m pip install streamlit numpy pandas scipy scikit-learn torch plotly joblib
+python -m pip install -r requirements.txt
 ```
 
 | Library | Purpose |
