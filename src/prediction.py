@@ -3,7 +3,8 @@ from functools import lru_cache
 import torch
 import numpy as np
 
-from src.models import TransformerEEG
+from src.models import TransformerEEG, LSTMEEG
+import joblib
 from src.preprocessing import preprocess_signal
 
 
@@ -21,17 +22,24 @@ MODEL_FILES = {
 
 
 MODEL_CLASSES = {
-    "Transformer": TransformerEEG
+    "Transformer": TransformerEEG,
+    "LSTM": LSTMEEG
 }
 
 
 def is_model_available(model_name):
+
     if model_name not in MODEL_FILES:
         return False
 
+    model_path = MODELS_DIR / MODEL_FILES[model_name]
+
+    if model_name == "LDA":
+        return model_path.is_file()
+
     return (
         model_name in MODEL_CLASSES
-        and (MODELS_DIR / MODEL_FILES[model_name]).is_file()
+        and model_path.is_file()
     )
 
 
@@ -47,7 +55,7 @@ def load_model(model_name):
             f"Model file not found: {model_path.name}"
         )
 
-    if model_name not in MODEL_CLASSES:
+    if model_name != "LDA" and model_name not in MODEL_CLASSES:
         raise NotImplementedError(
             f"Model not integrated: {model_name}"
         )
@@ -63,6 +71,16 @@ def load_cached_model(model_name, file_version):
 
     model_path = MODELS_DIR / MODEL_FILES[model_name]
 
+    # Load scikit-learn models
+    if model_name == "LDA":
+
+        checkpoint = joblib.load(model_path)
+
+        model = checkpoint["model"]
+
+        return model, checkpoint
+
+    # Load PyTorch models
     checkpoint = torch.load(
         model_path,
         map_location="cpu",
@@ -83,6 +101,7 @@ def load_cached_model(model_name, file_version):
 
     return model, checkpoint
 
+
 def predict(
     signal,
     model_name="Transformer",
@@ -93,9 +112,9 @@ def predict(
     model, checkpoint = load_model(model_name)
 
     params = checkpoint["preprocessing"]
-    classes = checkpoint["classes"]
+    classes = list(checkpoint["classes"])
 
-    # Validate preprocessing compatibility
+    # Check preprocessing compatibility
     expected = {
         "window_size": 512,
         "stride": 512,
@@ -103,6 +122,7 @@ def predict(
     }
 
     for key, value in expected.items():
+
         if params[key] != value:
             raise ValueError(
                 f"Incompatible preprocessing: {key}"
@@ -118,7 +138,7 @@ def predict(
             "Incompatible sampling frequency."
         )
 
-    # Prepare EEG windows
+    # Prepare normalized EEG windows
     windows = preprocess_signal(
         signal,
         mean=params["mean"],
@@ -127,38 +147,69 @@ def predict(
         is_bonn=is_bonn
     )
 
-    inputs = torch.from_numpy(windows).float()
+    # LDA inference
+    if model_name == "LDA":
 
-    # Model inference
-    with torch.inference_mode():
+        features = windows.reshape(len(windows), -1)
 
-        logits = model(inputs)
+        window_probabilities = model.predict_proba(features)
 
-        window_probabilities = torch.softmax(
-            logits,
-            dim=1
-        ).cpu().numpy()
+        # Match classifier output to checkpoint class order
+        lda_classes = [
+            classes[int(c)]
+            if isinstance(c, (int, np.integer))
+            else str(c)
+            for c in model.classes_
+        ]
 
-    # Signal-level aggregation
+        if set(lda_classes) != set(classes):
+            raise ValueError("Incompatible LDA classes.")
+
+        indices = [
+            lda_classes.index(label)
+            for label in classes
+        ]
+
+        window_probabilities = window_probabilities[:, indices]
+
+    # PyTorch inference
+    else:
+
+        inputs = torch.from_numpy(windows).float()
+
+        with torch.inference_mode():
+
+            logits = model(inputs)
+
+            window_probabilities = torch.softmax(
+                logits,
+                dim=1
+            ).cpu().numpy()
+
+    # Aggregate window probabilities
     probabilities = window_probabilities.mean(axis=0)
 
     predicted_index = int(np.argmax(probabilities))
 
     return {
         "model": model_name,
+
         "predicted_class": classes[predicted_index],
-        "confidence": float(probabilities[predicted_index]),
+
+        "confidence": float(
+            probabilities[predicted_index]
+        ),
+
         "probabilities": {
             label: float(probability)
-            for label, probability in zip(
-                classes,
-                probabilities
-            )
+            for label, probability
+            in zip(classes, probabilities)
         },
+
         "window_probabilities": window_probabilities,
+
         "n_windows": len(windows)
     }
-
 
 # Backward compatibility
 def load_transformer():

@@ -52,3 +52,41 @@ class TransformerEEG(nn.Module):
         x = x.mean(dim=1)
 
         return self.saida(self.dropout(x))
+    
+class LSTMEEG(nn.Module):
+
+    def __init__(
+        self,
+        patch=16,
+        hidden=64,
+        camadas=2,
+        n_classes=5,
+        dropout=0.3
+    ):
+        super().__init__()
+
+        self.patch = patch
+
+        self.lstm = nn.LSTM(
+            input_size=patch,
+            hidden_size=hidden,
+            num_layers=camadas,
+            batch_first=True,
+            dropout=dropout if camadas > 1 else 0.0
+        )
+
+        self.dropout = nn.Dropout(dropout)
+
+        self.saida = nn.Linear(hidden, n_classes)
+
+    def forward(self, x):
+
+        # Convert windows into sequences of patches
+        x = x.reshape(x.shape[0], -1, self.patch)
+
+        _, (h_n, _) = self.lstm(x)
+
+        # Use the last hidden state
+        h = h_n[-1]
+
+        return self.saida(self.dropout(h))
