@@ -71,3 +71,49 @@ def evaluate_model(model_name):
         "classes": classes,
         "n_signals": len(y_true)
     }
+
+def check_test_sets(model_names):
+
+    test_sets = {}
+
+    for model_name in model_names:
+
+        _, checkpoint = load_model(model_name)
+
+        test_files = checkpoint["test_files"]
+
+        if len(test_files) != len(set(test_files)):
+            raise ValueError(
+                f"Duplicate test files in {model_name}."
+            )
+
+        if not test_files:
+            raise ValueError(
+                f"Empty test set in {model_name}."
+            )
+
+        test_sets[model_name] = set(test_files)
+
+    if not test_sets:
+        raise ValueError("No models available.")
+
+    reference_model = next(iter(test_sets))
+    reference_set = test_sets[reference_model]
+
+    identical = all(
+        files == reference_set
+        for files in test_sets.values()
+    )
+
+    common_files = set.intersection(*test_sets.values())
+
+    return {
+        "identical": identical,
+        "reference_model": reference_model,
+        "n_models": len(test_sets),
+        "n_common_files": len(common_files),
+        "test_sizes": {
+            name: len(files)
+            for name, files in test_sets.items()
+        }
+    }

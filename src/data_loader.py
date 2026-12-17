@@ -13,6 +13,15 @@ CLASSES = {
     "E": "E (S)"
 }
 
+# Clinical descriptions of Bonn EEG classes
+CLASS_DESCRIPTIONS = {
+    "A": "Sujet sain — yeux ouverts",
+    "B": "Sujet sain — yeux fermés",
+    "C": "Activité interictale — région opposée au foyer épileptique",
+    "D": "Activité interictale — région du foyer épileptique",
+    "E": "Activité ictale — crise épileptique"
+}
+
 SAMPLING_RATE = 173.61
 
 

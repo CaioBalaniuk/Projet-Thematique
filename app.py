@@ -1,24 +1,28 @@
+import hashlib
 import streamlit as st
 import numpy as np
 import plotly.graph_objects as go
 import pandas as pd
-from src.evaluation import evaluate_model
+from src.evaluation import evaluate_model, check_test_sets
 from src.prediction import (
     predict,
     is_model_available,
     get_available_models,
-    compare_models
+    compare_models,
+    MODELS_DIR,
+    MODEL_FILES
 )
-
 from src.data_loader import (
     CLASSES,
+    CLASS_DESCRIPTIONS,
     SAMPLING_RATE,
     get_available_files,
     load_signal,
     load_uploaded_file
 )
-
 from src.preprocessing import prepare_signal
+
+
 
 # Page configuration
 st.set_page_config(
@@ -27,6 +31,41 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+# Initialize session state
+if "analysis_result" not in st.session_state:
+    st.session_state.analysis_result = None
+
+if "analysis_context" not in st.session_state:
+    st.session_state.analysis_context = None
+
+if "comparison_results" not in st.session_state:
+    st.session_state.comparison_results = None
+
+if "comparison_context" not in st.session_state:
+    st.session_state.comparison_context = None
+
+if "evaluation_results" not in st.session_state:
+    st.session_state.evaluation_results = None
+
+if "evaluation_context" not in st.session_state:
+    st.session_state.evaluation_context = None
+
+
+def model_version(model_name):
+    path = MODELS_DIR / MODEL_FILES[model_name]
+    try:
+        info = path.stat()
+        return (model_name, info.st_mtime_ns, info.st_size)
+    except FileNotFoundError:
+        return (model_name, None, None)
+
+
+def signal_context(signal, filename, label, sampling_rate, models):
+    digest = hashlib.sha256(np.ascontiguousarray(signal).tobytes()).hexdigest()
+    return (filename, label, float(sampling_rate), digest, signal.shape,
+            str(signal.dtype), tuple(model_version(name) for name in models))
+
 
 def plot_signal(signal, sampling_rate, title="Signal EEG"):
 
@@ -201,7 +240,7 @@ elif page == "Analyse EEG":
             use_container_width=True
         )
 
-                # Preprocessing visualization
+        # Preprocessing visualization
         if st.checkbox("Afficher le signal filtré"):
 
             try:
@@ -245,11 +284,17 @@ elif page == "Analyse EEG":
                 f"Le modèle {model} n'est pas encore disponible."
             )
 
+        context = signal_context(signal, filename, label, sampling_rate, [model])
+        if st.session_state.analysis_context != context or not available:
+            st.session_state.analysis_result = None
+            st.session_state.analysis_context = context
+
         if st.button(
             "Lancer l'analyse",
             type="primary",
             disabled=not available
         ):
+            st.session_state.analysis_result = None
             try:
                 with st.spinner("Analyse du signal EEG..."):
 
@@ -260,91 +305,102 @@ elif page == "Analyse EEG":
                         is_bonn=(label is not None)
                     )
 
-                st.subheader("Résultats de la classification")
-
-                col1, col2, col3 = st.columns(3)
-
-                col1.metric(
-                    "Classe prédite",
-                    result["predicted_class"]
-                )
-
-                col2.metric(
-                    "Probabilité estimée",
-                    f"{result['confidence']:.2%}"
-                )
-
-                col3.metric(
-                    "Fenêtres analysées",
-                    result["n_windows"]
-                )
-
-                if label is not None:
-
-                    if result["predicted_class"] == label:
-                        st.success(
-                            "La prédiction correspond à la classe réelle."
-                        )
-                    else:
-                        st.warning(f"Classe réelle : {label}")
-
-                fig = go.Figure()
-
-                fig.add_trace(
-                    go.Bar(
-                        x=list(result["probabilities"].keys()),
-                        y=list(result["probabilities"].values()),
-                        marker_color="#2563EB"
-                    )
-                )
-
-                fig.update_layout(
-                    title="Probabilités par classe",
-                    xaxis_title="Classe",
-                    yaxis_title="Probabilité",
-                    yaxis=dict(
-                        tickformat=".0%",
-                        range=[0, 1]
-                    ),
-                    height=350
-                )
-
-                st.plotly_chart(
-                    fig,
-                    use_container_width=True
-                )
-
-                # Export classification results
-                export_data = {
-                    "Fichier": filename,
-                    "Modèle": model,
-                    "Classe réelle": label,
-                    "Classe prédite": result["predicted_class"],
-                    "Probabilité estimée": result["confidence"],
-                    "Fenêtres analysées": result["n_windows"],
-                    "Fréquence (Hz)": sampling_rate
-                }
-
-                for class_name, probability in result["probabilities"].items():
-                    export_data[f"Probabilité {class_name}"] = probability
-
-                df_export = pd.DataFrame([export_data])
-
-                st.download_button(
-                    label="Télécharger les résultats (CSV)",
-                    data=df_export.to_csv(index=False, sep=";").encode("utf-8-sig"),
-                    file_name=f"analyse_{model}_{filename}.csv",
-                    mime="text/csv"
-                )
-
-                st.caption(
-                    "Résultat expérimental. "
-                    "Ne constitue pas un diagnostic médical."
-                )
-
+                st.session_state.analysis_result = result
             except Exception as error:
                 st.error(f"Erreur : {error}")
 
+        if st.session_state.analysis_result is not None:
+            result = st.session_state.analysis_result
+
+            st.subheader("Résultats de la classification")
+
+            col1, col2, col3 = st.columns(3)
+
+            col1.metric(
+                "Classe prédite",
+                result["predicted_class"]
+            )
+
+            col1.caption(
+                CLASS_DESCRIPTIONS[result["predicted_class"]]
+            )
+
+            col2.metric(
+                "Probabilité estimée",
+                f"{result['confidence']:.2%}"
+            )
+
+            col3.metric(
+                "Fenêtres analysées",
+                result["n_windows"]
+            )
+
+            if label is not None:
+
+                if result["predicted_class"] == label:
+                    st.success(
+                        "La prédiction correspond à la classe réelle."
+                    )
+                else:
+                    st.warning(f"Classe réelle : {label}")
+
+            fig = go.Figure()
+
+            fig.add_trace(
+                go.Bar(
+                    x=list(result["probabilities"].keys()),
+                    y=list(result["probabilities"].values()),
+                    marker_color="#2563EB"
+                )
+            )
+
+            fig.update_layout(
+                title="Probabilités par classe",
+                xaxis_title="Classe",
+                yaxis_title="Probabilité",
+                yaxis=dict(
+                    tickformat=".0%",
+                    range=[0, 1]
+                ),
+                height=350
+            )
+
+            st.plotly_chart(
+                fig,
+                use_container_width=True
+            )
+
+            # Export classification results
+            export_data = {
+                "Fichier": filename,
+                "Modèle": model,
+                "Classe réelle": label,
+                "Classe prédite": result["predicted_class"],
+                "Probabilité estimée": result["confidence"],
+                "Fenêtres analysées": result["n_windows"],
+                "Fréquence (Hz)": sampling_rate
+            }
+
+            for class_name, probability in result["probabilities"].items():
+                export_data[f"Probabilité {class_name}"] = probability
+
+            df_export = pd.DataFrame([export_data])
+
+            st.download_button(
+                label="Télécharger les résultats (CSV)",
+                data=df_export.to_csv(index=False, sep=";").encode("utf-8-sig"),
+                file_name=f"analyse_{model}_{filename}.csv",
+                mime="text/csv"
+            )
+
+            st.caption(
+                "Résultat expérimental. "
+                "Ne constitue pas un diagnostic médical."
+            )
+
+    else:
+        st.session_state.analysis_result = None
+        st.session_state.analysis_context = None
 
 
 # Model comparison page
@@ -457,6 +513,11 @@ elif page == "Comparaison des modèles":
 
         st.divider()
 
+        context = signal_context(signal, filename, label, sampling_rate, available_models)
+        if st.session_state.comparison_context != context:
+            st.session_state.comparison_results = None
+            st.session_state.comparison_context = context
+
         if st.button(
             "Comparer les modèles",
             type="primary",
@@ -470,6 +531,11 @@ elif page == "Comparaison des modèles":
                     sampling_rate=sampling_rate,
                     is_bonn=(label is not None)
                 )
+
+            st.session_state.comparison_results = (results, errors)
+
+        if st.session_state.comparison_results is not None:
+            results, errors = st.session_state.comparison_results
 
             for model_name, error in errors.items():
                 st.error(f"{model_name} : {error}")
@@ -551,6 +617,10 @@ elif page == "Comparaison des modèles":
                     "Ne constituent pas un diagnostic médical."
                 )
 
+    else:
+        st.session_state.comparison_results = None
+        st.session_state.comparison_context = None
+
     st.divider()
 
     st.header("Évaluation globale des modèles")
@@ -560,10 +630,66 @@ elif page == "Comparaison des modèles":
         "sur leurs ensembles de test."
     )
 
+        # Check test set compatibility
+    if available_models:
+
+        try:
+            test_info = check_test_sets(available_models)
+
+            if test_info["n_models"] == 1:
+
+                st.info(
+                    f"Un seul modèle disponible pour l'évaluation "
+                    f"({test_info['n_common_files']} signaux de test)."
+                )
+
+            elif test_info["identical"]:
+
+                st.success(
+                    f"Tous les modèles utilisent le même ensemble "
+                    f"de {test_info['n_common_files']} signaux de test."
+                )
+
+            else:
+
+                st.warning(
+                    "Les modèles utilisent des ensembles de test "
+                    "différents. La comparaison directe des "
+                    "performances doit être interprétée avec prudence."
+                )
+
+                st.write(
+                    f"Signaux de test communs : "
+                    f"{test_info['n_common_files']}"
+                )
+
+                st.dataframe(
+                    [
+                        {
+                            "Modèle": name,
+                            "Signaux de test": size
+                        }
+                        for name, size in test_info["test_sizes"].items()
+                    ],
+                    hide_index=True,
+                    use_container_width=True
+                )
+
+        except Exception as error:
+
+            st.error(
+                f"Impossible de vérifier les ensembles de test : {error}"
+            )
+
     st.caption(
         "Une comparaison directe nécessite "
         "un ensemble de test identique pour tous les modèles."
     )
+
+    evaluation_context = tuple(model_version(name) for name in available_models)
+    if st.session_state.evaluation_context != evaluation_context:
+        st.session_state.evaluation_results = None
+        st.session_state.evaluation_context = evaluation_context
 
     if st.button(
         "Évaluer les modèles",
@@ -572,6 +698,7 @@ elif page == "Comparaison des modèles":
     ):
 
         evaluations = []
+        evaluation_errors = {}
 
         progress = st.progress(0)
 
@@ -589,11 +716,18 @@ elif page == "Comparaison des modèles":
 
             except Exception as error:
 
-                st.error(f"{model_name} : {error}")
+                evaluation_errors[model_name] = str(error)
 
             progress.progress(
                 (index + 1) / len(available_models)
             )
+
+        st.session_state.evaluation_results = (evaluations, evaluation_errors)
+
+    if st.session_state.evaluation_results is not None:
+        evaluations, evaluation_errors = st.session_state.evaluation_results
+        for model_name, error in evaluation_errors.items():
+            st.error(f"{model_name} : {error}")
 
         if evaluations:
 

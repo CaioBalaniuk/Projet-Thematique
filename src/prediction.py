@@ -1,5 +1,5 @@
 from pathlib import Path
-
+from functools import lru_cache
 import torch
 import numpy as np
 
@@ -52,6 +52,17 @@ def load_model(model_name):
             f"Model not integrated: {model_name}"
         )
 
+    # Detect changes in the model file
+    file_version = model_path.stat().st_mtime_ns
+
+    return load_cached_model(model_name, file_version)
+
+
+@lru_cache(maxsize=4)
+def load_cached_model(model_name, file_version):
+
+    model_path = MODELS_DIR / MODEL_FILES[model_name]
+
     checkpoint = torch.load(
         model_path,
         map_location="cpu",
@@ -71,7 +82,6 @@ def load_model(model_name):
     model.eval()
 
     return model, checkpoint
-
 
 def predict(
     signal,
