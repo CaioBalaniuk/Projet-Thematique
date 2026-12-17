@@ -74,3 +74,11 @@ The Python libraries directly used in the notebook are listed in [`requirements.
 - **scikit-learn:** stratified splitting and cross-validation.
 - **MNE:** EEG signal structuring and analysis.
 - **PyTorch:** `Dataset`, `DataLoader`, and neural network input testing.
+
+## Interface graphique
+
+Une interface graphique développée avec Streamlit permet
+de visualiser, classifier et comparer les signaux EEG.
+
+Pour les instructions d'installation et d'utilisation,
+consulter la [documentation de l'interface](README_INTERFACE.md).
